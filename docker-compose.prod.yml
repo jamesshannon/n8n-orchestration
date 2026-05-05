@@ -1,0 +1,74 @@
+# Production deployment (NAS / dedicated server).
+#
+# The engine is baked into the image. The local repo (packages, config)
+# is cloned from a bare repo mounted at /local-repo.
+#
+# CloakBrowser containers are defined in the local repo's compose.yml.
+#
+# Requires:
+#   - Bare git repo for local content (mount path configured in volumes below)
+#   - .env.prod alongside this file with API keys and notification config
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d
+
+services:
+  n8n:
+    image: n8nio/n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=0.0.0.0
+      - N8N_PROXY_HOPS=1
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - GENERIC_TIMEZONE=America/Los_Angeles
+      - TZ=America/Los_Angeles
+      - N8N_METRICS=true
+      - N8N_METRICS_INCLUDE_WORKFLOW_ID_LABEL=true
+      - N8N_LOG_LEVEL=${N8N_LOG_LEVEL:-INFO}
+      - N8N_LOG_OUTPUT=console
+      - WEBHOOK_URL=${WEBHOOK_URL:-}
+      - N8N_EXTERNAL_VARIABLES=TELEGRAM_CHAT_ID,PUSHOVER_USER_KEY,HOME_ASSISTANT_URL
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+      - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY:-}
+      - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
+    networks:
+      # NON-PUBLIC
+      - nasnet
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+
+  n8n-scripts:
+    build: .
+    container_name: n8n-scripts
+    ports:
+      - "8000:8000"
+    environment:
+      - BROWSER_REGISTRY_MODE=docker
+      - N8N_SCRIPTS_LOCAL=/app/local
+      - N8N_URL=http://n8n:5678
+      - N8N_API_KEY=${N8N_API_KEY}
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
+    volumes:
+      - n8n_scripts_local:/app/local
+      - /path/to/local-repo.git:/local-repo  # bare git repo for local content
+    networks:
+      - nasnet
+      - browsers
+    restart: unless-stopped
+    entrypoint: ["/entrypoint.sh"]
+
+volumes:
+  n8n_data:
+  n8n_scripts_local:
+
+networks:
+  browsers:
+    name: browsers
+    external: true
+  n8nnet:
+    name: n8nnet
+  nasnet:
+    name: nasnet
+    external: true

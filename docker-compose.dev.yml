@@ -1,0 +1,71 @@
+# Local development setup.
+# Usage: docker compose -f docker-compose.dev.yml up -d
+#
+# Runs n8n-scripts with local code volume-mounted. Same Python version,
+# same execution path as production. Code changes reflected immediately.
+#
+# CloakBrowser containers are defined in your local repo's compose.yml.
+# Start them separately: docker compose -f local/compose.yml up -d
+#
+# Test scripts via the API:
+#   curl -X POST http://localhost:8000/packages/<name>/execute
+#
+# Optional local n8n for workflow validation (--profile n8n).
+# First run requires manual setup: create owner account at localhost:5678,
+# then create an API key (Settings → API) and save to .env as N8N_API_KEY.
+
+services:
+  n8n-scripts:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - BROWSER_REGISTRY_MODE=docker
+      - N8N_SCRIPTS_LOCAL=/app/local
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
+      - SCRIPTS_IS_DEV=TRUE
+    volumes:
+      - .:/app
+      - ./local:/app/local
+    networks:
+      - default
+      - n8n-browsers
+    restart: unless-stopped
+
+  cloakbrowser:
+    build: docker/cloakbrowser
+    image: cloakbrowser
+    profiles:
+      - build
+
+  n8n-dev:
+    image: n8nio/n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_RUNNERS_ENABLED=false
+      - GENERIC_TIMEZONE=America/Los_Angeles
+      - TZ=America/Los_Angeles
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_LOG_LEVEL=info
+      - N8N_LOG_OUTPUT=console
+      - N8N_METRICS=true
+      - N8N_METRICS_INCLUDE_WORKFLOW_ID_LABEL=true
+      - WEBHOOK_URL=${WEBHOOK_URL:-}
+      # Allowlist env vars for use in workflow expressions via {{ $env.VAR }}
+      - N8N_EXTERNAL_VARIABLES=TELEGRAM_CHAT_ID,PUSHOVER_USER_KEY,HOME_ASSISTANT_URL
+      # Notification destinations (set real values in .env)
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY:-}
+      - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
+    volumes:
+      - n8n_dev_data:/home/node/.n8n
+    restart: unless-stopped
+
+networks:
+  n8n-browsers:
+    name: n8n-browsers
+    external: false
+
+volumes:
+  n8n_dev_data:

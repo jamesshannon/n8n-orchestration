@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "example_com": {
+      "service": "cloakbrowser-example",
+      "host_cdp_port": 9222,
+      "host_vnc_port": 5900,
+      "fingerprint_seed": 12345,
+      "timezone": "America/Los_Angeles",
+      "locale": "en-US"
+    }
+  }
+}

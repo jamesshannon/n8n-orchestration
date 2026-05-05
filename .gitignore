@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Local repo (user's private packages, config, subworkflows)
+local/
+
+# Legacy config locations (moved to local/config/)
+/config/browsers.json
+/config/airbnb_units.json
+/config/workflow_ids.json
+/config/n8n_env.json
+/config/settings.json
+
+# Healer attempt tracking (runtime)
+healer/state/
+
+# Environment
+.env
+.env.local
+.env.prod
+
+# Claude Code local config
+.claude/settings.local.json
+.claude/commands/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Generated docs
+.claude/skills/create-workflow/references/n8n_docs
+
+# Ad-hoc prod API pulls (may contain workflow bodies with secrets)
+tooling/_prod_pull/
+
+# Unfinished / personal workflow exports
+error_recovery_workflow.json
+
+# Local reference repos (top-level only)
+/references/

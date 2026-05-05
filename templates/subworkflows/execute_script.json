@@ -1,0 +1,466 @@
+{
+  "name": "Execute Script",
+  "nodes": [
+    {
+      "id": "exec-trigger-001",
+      "name": "Sub-workflow Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "Receives: package_name, action (optional), attempt (optional, default 0), execution_id (optional, parent workflow $execution.id for state commit token)"
+    },
+    {
+      "id": "exec-run-001",
+      "name": "Run Script",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "url": "=http://n8n-scripts:8000/packages/{{ $json.package_name }}/execute",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.action || 'default', execution_id: $json.execution_id || null }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "typeVersion": 4.2
+    },
+    {
+      "id": "exec-branch-001",
+      "name": "Branch on Status",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.script_response.status }}",
+                    "rightValue": "success",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "36ac5eec-234d-4e8e-8c2f-d1e6350e57da"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "success"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.script_response.status }}",
+                    "rightValue": "healable_error",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "e98a2da4-3ec1-4206-828c-db13c49cfac9"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "healable_error"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.script_response.status }}",
+                    "rightValue": "fatal_error",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "418e9f23-c1b6-4157-a261-96eb03feb7a4"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "fatal_error"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "exec-return-success-001",
+      "name": "Return Success",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        660,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Return script_response to caller for success path processing.\nreturn [{ json: $json.script_response }];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "exec-can-heal-001",
+      "name": "Can Attempt Heal?",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Sub-workflow Input').first().json.attempt || 0 }}",
+                    "rightValue": 1,
+                    "operator": {
+                      "type": "number",
+                      "operation": "lt"
+                    },
+                    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "yes"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3,
+      "notes": "Only attempt healing on first run (attempt=0). On retry (attempt>=1), treat healable errors as fatal to prevent loops."
+    },
+    {
+      "id": "exec-prepare-heal-001",
+      "name": "Prepare Heal Request",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Pass package_name and error to Healing Decision sub-workflow.\nreturn [{\n  json: {\n    package_name: $('Sub-workflow Input').first().json.package_name,\n    error: $('Branch on Status').first().json.script_response.error\n  }\n}];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "exec-healing-decision-001",
+      "name": "Healing Decision",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "%%SUBWORKFLOW:Healing Decision%%"
+        },
+        "workflowInputs": {
+          "value": {
+            "package_name": "={{ $json.package_name }}",
+            "error": "={{ $json.error }}"
+          }
+        },
+        "mode": "each",
+        "options": {}
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "id": "exec-check-healed-001",
+      "name": "Was Healed?",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.heal_status }}",
+                    "rightValue": "healed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "21ad4136-c339-49a7-ab82-432ca956ae4b"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "healed"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "exec-retry-001",
+      "name": "Retry After Heal",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "%%SUBWORKFLOW:Execute Script%%"
+        },
+        "workflowInputs": {
+          "value": {
+            "package_name": "={{ $('Sub-workflow Input').first().json.package_name }}",
+            "action": "={{ $('Sub-workflow Input').first().json.action || 'default' }}",
+            "attempt": 1,
+            "execution_id": "={{ $('Sub-workflow Input').first().json.execution_id }}"
+          }
+        }
+      },
+      "typeVersion": 1.2,
+      "notes": "Recursive self-call with attempt=1. The retry goes through the full Run Script \u2192 Branch on Status path. If it fails again, attempt>=1 prevents another heal cycle."
+    },
+    {
+      "id": "exec-not-healed-001",
+      "name": "Not Healed",
+      "type": "n8n-nodes-base.stopAndError",
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "={{ $('Sub-workflow Input').first().json.package_name + ': healing not performed (' + ($json.heal_status || 'unknown') + '): ' + ($('Branch on Status').first().json.script_response.error.message || 'no message') }}"
+      },
+      "typeVersion": 1,
+      "notes": "Healing was not performed (transient, exhausted, or failed). Notifications sent by Healing Decision. Error bubbles up to parent workflow."
+    },
+    {
+      "id": "exec-log-intermittent-001",
+      "name": "Log Intermittent",
+      "type": "n8n-nodes-base.stopAndError",
+      "position": [
+        660,
+        400
+      ],
+      "parameters": {
+        "errorMessage": "={{ $('Sub-workflow Input').first().json.package_name + ': intermittent error (' + ($json.script_response.error.type || 'unknown') + '): ' + ($json.script_response.error.message || 'no message') + ' \u2014 will retry next run' }}"
+      },
+      "typeVersion": 1,
+      "notes": "Intermittent/unknown error. Error bubbles up to parent workflow, marking execution as failed."
+    },
+    {
+      "id": "exec-stop-fatal-001",
+      "name": "Stop After Fatal",
+      "type": "n8n-nodes-base.stopAndError",
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "errorMessage": "={{ $('Sub-workflow Input').first().json.package_name + ': fatal error (' + ($('Branch on Status').first().json.script_response.error.type || 'unknown') + '): ' + ($('Branch on Status').first().json.script_response.error.message || 'no message') }}"
+      },
+      "typeVersion": 1,
+      "notes": "Error bubbles up to parent after fatal error notification."
+    },
+    {
+      "id": "exec-stop-retry-fatal-001",
+      "name": "Stop After Retry Fatal",
+      "type": "n8n-nodes-base.stopAndError",
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "errorMessage": "={{ $('Sub-workflow Input').first().json.package_name + ': healable error persisted after healing attempt: ' + ($('Branch on Status').first().json.script_response.error.message || 'no message') }}"
+      },
+      "typeVersion": 1,
+      "notes": "Error bubbles up to parent after retry-fatal notification."
+    }
+  ],
+  "connections": {
+    "Sub-workflow Input": {
+      "main": [
+        [
+          {
+            "node": "Run Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Script": {
+      "main": [
+        [
+          {
+            "node": "Branch on Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Branch on Status": {
+      "main": [
+        [
+          {
+            "node": "Return Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Can Attempt Heal?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop After Fatal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Intermittent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Attempt Heal?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Heal Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop After Retry Fatal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Heal Request": {
+      "main": [
+        [
+          {
+            "node": "Healing Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Healing Decision": {
+      "main": [
+        [
+          {
+            "node": "Was Healed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Healed?": {
+      "main": [
+        [
+          {
+            "node": "Retry After Heal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Healed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

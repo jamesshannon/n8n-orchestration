@@ -1,0 +1,569 @@
+{
+  "name": "Healing Decision",
+  "nodes": [
+    {
+      "id": "heal-trigger-001",
+      "name": "Sub-workflow Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "Receives: package_name, error (the healable error object from script_response)"
+    },
+    {
+      "id": "heal-get-state-001",
+      "name": "Get Healer State",
+      "type": "n8n-nodes-base.dataTable",
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "%%DATATABLE:healer_state%%",
+          "mode": "list",
+          "cachedResultName": "healer_state"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "package_name",
+              "keyValue": "={{ $json.package_name }}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.1,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "Fetch the healer state row for this package. Returns empty item if no prior state."
+    },
+    {
+      "id": "heal-evaluate-001",
+      "name": "Evaluate Healing",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Evaluate whether healing should proceed.\n// Reads current state from the data table row (may be empty for first occurrence).\n// Returns decision + updated state for upsert.\n\nconst input = $('Sub-workflow Input').first().json;\nconst packageName = input.package_name;\nconst errorType = input.error.type;\nconst now = new Date();\n\n// Data table row (empty object if no prior state)\nconst row = $json || {};\n\n// --- Error persistence check ---\nconst currentErrorType = row.error_type || null;\nlet firstSeen, occurrenceCount;\n\nif (currentErrorType === errorType && row.first_seen) {\n  // Same error type \u2014 continuing to track\n  firstSeen = new Date(row.first_seen);\n  occurrenceCount = (row.occurrence_count || 0) + 1;\n} else {\n  // New error type or first occurrence \u2014 reset tracking\n  firstSeen = now;\n  occurrenceCount = 1;\n}\n\nconst minutesElapsed = Math.round((now - firstSeen) / 1000 / 60);\nconst PERSISTENCE_THRESHOLD_MINUTES = 60;\nconst isPersistent = minutesElapsed >= PERSISTENCE_THRESHOLD_MINUTES;\n\n// --- Attempt count check ---\nconst MAX_ATTEMPTS_24H = 3;\nconst cutoff = new Date(now - 24 * 60 * 60 * 1000);\nlet attempts = [];\ntry {\n  attempts = JSON.parse(row.heal_attempts || '[]');\n} catch (e) {\n  attempts = [];\n}\nattempts = attempts.filter(ts => new Date(ts) > cutoff);\nconst canHeal = isPersistent && attempts.length < MAX_ATTEMPTS_24H;\n\n// --- Build decision ---\nlet decision;\nif (!isPersistent) {\n  decision = 'transient';\n} else if (attempts.length >= MAX_ATTEMPTS_24H) {\n  decision = 'exhausted';\n} else {\n  decision = 'heal';\n  attempts.push(now.toISOString());\n}\n\nreturn [{\n  json: {\n    decision,\n    package_name: packageName,\n    error: input.error,\n    error_type: errorType,\n    is_persistent: isPersistent,\n    minutes_elapsed: minutesElapsed,\n    occurrence_count: occurrenceCount,\n    attempts_24h: attempts.length,\n    // State to write back to data table\n    updated_state: {\n      package_name: packageName,\n      error_type: errorType,\n      first_seen: firstSeen.toISOString(),\n      occurrence_count: occurrenceCount,\n      heal_attempts: JSON.stringify(attempts)\n    }\n  }\n}];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "heal-save-state-001",
+      "name": "Save Healer State",
+      "type": "n8n-nodes-base.dataTable",
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "%%DATATABLE:healer_state%%",
+          "mode": "list",
+          "cachedResultName": "healer_state"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "package_name",
+              "keyValue": "={{ $json.updated_state.package_name }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "package_name": "={{ $json.updated_state.package_name }}",
+            "error_type": "={{ $json.updated_state.error_type }}",
+            "first_seen": "={{ $json.updated_state.first_seen }}",
+            "occurrence_count": "={{ $json.updated_state.occurrence_count }}",
+            "heal_attempts": "={{ $json.updated_state.heal_attempts }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "package_name",
+              "displayName": "package_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error_type",
+              "displayName": "error_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "occurrence_count",
+              "displayName": "occurrence_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "heal_attempts",
+              "displayName": "heal_attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "typeVersion": 1.1,
+      "notes": "Upsert the healer state row \u2014 creates on first occurrence, updates thereafter."
+    },
+    {
+      "id": "heal-decision-switch-001",
+      "name": "Decision",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Evaluate Healing').first().json.decision }}",
+                    "rightValue": "heal",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "6380b8ef-6d39-4457-9141-37e0428550eb"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "heal"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Evaluate Healing').first().json.decision }}",
+                    "rightValue": "exhausted",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "a79f88a9-177b-43c7-9804-574c024052cd"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "exhausted"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "heal-trigger-heal-001",
+      "name": "Trigger Healing",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "url": "=http://n8n-scripts:8000/packages/{{ $('Evaluate Healing').first().json.package_name }}/heal",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ error: $('Evaluate Healing').first().json.error }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "typeVersion": 4.2,
+      "notes": "Healing can take several minutes \u2014 10 minute timeout."
+    },
+    {
+      "id": "heal-process-result-001",
+      "name": "Process Heal Result",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Process the heal result. If healed, clear error tracking from the state.\nconst healResponse = $json.heal_response;\nconst status = healResponse.status;\nconst evalData = $('Evaluate Healing').first().json;\n\nconst clearState = status === 'healed' ? {\n  package_name: evalData.package_name,\n  error_type: '',\n  first_seen: '',\n  occurrence_count: 0,\n  heal_attempts: JSON.stringify(\n    JSON.parse(evalData.updated_state.heal_attempts)\n  )\n} : null;\n\nreturn [{\n  json: {\n    heal_status: status === 'healed' ? 'healed' : 'heal_failed',\n    package_name: evalData.package_name,\n    error_type: evalData.error_type,\n    detail: healResponse,\n    logs: $json.logs,\n    clear_state: clearState\n  }\n}];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "heal-clear-state-001",
+      "name": "Clear Error State",
+      "type": "n8n-nodes-base.dataTable",
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "%%DATATABLE:healer_state%%",
+          "mode": "list",
+          "cachedResultName": "healer_state"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "package_name",
+              "keyValue": "={{ $json.clear_state ? $json.clear_state.package_name : $json.package_name }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "package_name": "={{ $json.clear_state ? $json.clear_state.package_name : $json.package_name }}",
+            "error_type": "={{ $json.clear_state ? $json.clear_state.error_type : $('Evaluate Healing').first().json.updated_state.error_type }}",
+            "first_seen": "={{ $json.clear_state ? $json.clear_state.first_seen : $('Evaluate Healing').first().json.updated_state.first_seen }}",
+            "occurrence_count": "={{ $json.clear_state ? $json.clear_state.occurrence_count : $('Evaluate Healing').first().json.updated_state.occurrence_count }}",
+            "heal_attempts": "={{ $json.clear_state ? $json.clear_state.heal_attempts : $('Evaluate Healing').first().json.updated_state.heal_attempts }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "package_name",
+              "displayName": "package_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error_type",
+              "displayName": "error_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "occurrence_count",
+              "displayName": "occurrence_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "heal_attempts",
+              "displayName": "heal_attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "typeVersion": 1.1,
+      "notes": "If healed, clear the error tracking. Attempts are preserved."
+    },
+    {
+      "id": "heal-notify-result-001",
+      "name": "Notify Heal Result",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        1760,
+        -200
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "%%SUBWORKFLOW:Notification Router%%"
+        },
+        "workflowInputs": {
+          "value": {
+            "package_name": "={{ $('Process Heal Result').first().json.package_name }}",
+            "severity": "info",
+            "title": "={{ $('Process Heal Result').first().json.package_name + ($('Process Heal Result').first().json.heal_status === 'healed' ? ' \u2014 Healed' : ' \u2014 Heal Failed') }}",
+            "message": "={{ $('Process Heal Result').first().json.heal_status === 'healed' ? 'Successfully healed ' + $('Process Heal Result').first().json.package_name + ' (' + $('Process Heal Result').first().json.error_type + '). Branch: ' + ($('Process Heal Result').first().json.detail.branch || 'merged to main') : 'Healing failed for ' + $('Process Heal Result').first().json.package_name + ' (' + $('Process Heal Result').first().json.error_type + '). Reason: ' + ($('Process Heal Result').first().json.detail.reason || 'unknown') }}"
+          }
+        }
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "id": "heal-return-result-001",
+      "name": "Return Result",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1980,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Return heal status to caller (Execute Script sub-workflow).\nconst prev = $('Process Heal Result').first().json;\nreturn [{ json: { heal_status: prev.heal_status, package_name: prev.package_name } }];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "heal-exhausted-001",
+      "name": "Notify Heal Exhausted",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "%%SUBWORKFLOW:Notification Router%%"
+        },
+        "workflowInputs": {
+          "value": {
+            "package_name": "={{ $('Evaluate Healing').first().json.package_name }}",
+            "severity": "info",
+            "title": "={{ $('Evaluate Healing').first().json.package_name + ' \u2014 Heal Exhausted' }}",
+            "message": "={{ $('Evaluate Healing').first().json.package_name + ' has used ' + $('Evaluate Healing').first().json.attempts_24h + '/3 healing attempts in 24h. Error: ' + $('Evaluate Healing').first().json.error_type + '. Human intervention required.' }}"
+          }
+        }
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "id": "heal-return-exhausted-001",
+      "name": "Return Exhausted",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { heal_status: 'exhausted', package_name: $('Evaluate Healing').first().json.package_name } }];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "heal-return-transient-001",
+      "name": "Return Transient",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Error not yet persistent (<60 min). Return transient status.\nreturn [{ json: { heal_status: 'transient', package_name: $('Evaluate Healing').first().json.package_name } }];"
+      },
+      "typeVersion": 2,
+      "notes": "Error not persistent yet. Will retry on next scheduled run."
+    }
+  ],
+  "connections": {
+    "Sub-workflow Input": {
+      "main": [
+        [
+          {
+            "node": "Get Healer State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Healer State": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Healing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Healing": {
+      "main": [
+        [
+          {
+            "node": "Save Healer State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Healer State": {
+      "main": [
+        [
+          {
+            "node": "Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision": {
+      "main": [
+        [
+          {
+            "node": "Trigger Healing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Heal Exhausted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Transient",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Healing": {
+      "main": [
+        [
+          {
+            "node": "Process Heal Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Heal Result": {
+      "main": [
+        [
+          {
+            "node": "Clear Error State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear Error State": {
+      "main": [
+        [
+          {
+            "node": "Notify Heal Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Heal Result": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Heal Exhausted": {
+      "main": [
+        [
+          {
+            "node": "Return Exhausted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

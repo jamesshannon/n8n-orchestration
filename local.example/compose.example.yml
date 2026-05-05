@@ -1,0 +1,35 @@
+# CloakBrowser containers for your sites.
+#
+# Each site gets its own container with a persistent Chrome profile.
+# Multiple packages for the same site share a container.
+#
+# Start: docker compose -f local/compose.yml up -d
+# The containers join the n8n-automation network created by the engine.
+
+services:
+  cloakbrowser-example:
+    image: cloakbrowser
+    ports:
+      - "9222:9222"   # CDP
+      - "5900:5900"   # VNC
+    environment:
+      - CLOAKBROWSER_FINGERPRINT_SEED=12345
+      - CLOAKBROWSER_TIMEZONE=America/Los_Angeles
+      - CLOAKBROWSER_LOCALE=en-US
+    volumes:
+      - cloakbrowser_example_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9222/json/version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+networks:
+  default:
+    name: n8n-automation
+    external: true
+
+volumes:
+  cloakbrowser_example_data:

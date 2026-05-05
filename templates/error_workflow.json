@@ -1,0 +1,334 @@
+{
+  "name": "Global Error Handler",
+  "nodes": [
+    {
+      "id": "err-trigger-001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "parameters": {},
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "id": "err-format-001",
+      "name": "Format Message",
+      "type": "n8n-nodes-base.code",
+      "parameters": {
+        "jsCode": "const execution = $input.first().json.execution || {};\nconst workflow = $input.first().json.workflow || {};\nconst trigger = $input.first().json.trigger || {};\n\n// Extract error message for dedup\nlet errorMessage = '';\nif (execution.error) {\n  errorMessage = execution.error.message || 'Unknown error';\n} else if (trigger.error) {\n  errorMessage = trigger.error.message || 'Unknown trigger error';\n}\n\n// Build notification text\nlet lines = [];\nlines.push(`\\u26a0\\ufe0f Workflow error`);\nlines.push(`<b>${workflow.name || 'Unknown'}</b>`);\nlines.push('');\n\nif (execution.error) {\n  lines.push(`<b>Error:</b> ${execution.error.message || 'Unknown error'}`);\n  if (execution.lastNodeExecuted) {\n    lines.push(`<b>Node:</b> ${execution.lastNodeExecuted}`);\n  }\n} else if (trigger.error) {\n  lines.push(`<b>Trigger error:</b> ${trigger.error.message || 'Unknown'}`);\n}\n\nif (execution.url) {\n  lines.push('');\n  lines.push(`<a href=\"${execution.url}\">View execution</a>`);\n}\n\nreturn [{\n  json: {\n    text: lines.join('\\n'),\n    error_message: errorMessage,\n    workflow_name: workflow.name || 'Unknown',\n    workflow_id: workflow.id || '',\n    node_name: execution.lastNodeExecuted || ''\n  }\n}];"
+      },
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "id": "err-get-recent-001",
+      "name": "Get Recent Errors",
+      "type": "n8n-nodes-base.dataTable",
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "%%DATATABLE:workflow_errors%%",
+          "mode": "list",
+          "cachedResultName": "workflow_errors"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "error_message",
+              "keyValue": "={{ $json.error_message }}"
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.1,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "notes": "Look up this error message in the workflow_errors table. Returns empty item if not seen before."
+    },
+    {
+      "id": "err-should-notify-001",
+      "name": "Should Notify?",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1120,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Check if this error was already notified within the cooldown window.\nconst COOLDOWN_HOURS = 2;\nconst now = new Date();\n\nconst lastNotified = $json.last_notified ? new Date($json.last_notified) : null;\nconst hoursSince = lastNotified ? (now - lastNotified) / 1000 / 60 / 60 : Infinity;\nconst shouldNotify = hoursSince >= COOLDOWN_HOURS;\n\n// Pass through the formatted message from Format Message\nconst formatted = $('Format Message').first().json;\n\nreturn [{\n  json: {\n    should_notify: shouldNotify,\n    hours_since_last: Math.round(hoursSince * 10) / 10,\n    text: formatted.text,\n    error_message: formatted.error_message,\n    workflow_name: formatted.workflow_name,\n    workflow_id: formatted.workflow_id,\n    node_name: formatted.node_name,\n    existing_count: $json.occurrence_count || 0\n  }\n}];"
+      },
+      "typeVersion": 2,
+      "notes": "Dedup check: suppress if same error_message was notified < 2 hours ago."
+    },
+    {
+      "id": "err-branch-001",
+      "name": "Notify or Suppress",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        1340,
+        300
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.should_notify }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    },
+                    "id": "dedup-check-001"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "notify"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "err-telegram-001",
+      "name": "Send Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "typeVersion": 1.2,
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram account"
+        }
+      },
+      "position": [
+        1560,
+        200
+      ],
+      "notes": "chatId from n8n env var TELEGRAM_CHAT_ID. Telegram credential configured in n8n."
+    },
+    {
+      "id": "err-upsert-001",
+      "name": "Record Error",
+      "type": "n8n-nodes-base.dataTable",
+      "position": [
+        1780,
+        200
+      ],
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "%%DATATABLE:workflow_errors%%",
+          "mode": "list",
+          "cachedResultName": "workflow_errors"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "error_message",
+              "keyValue": "={{ $json.error_message }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "error_message": "={{ $json.error_message }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "workflow_id": "={{ $json.workflow_id }}",
+            "node_name": "={{ $json.node_name }}",
+            "last_notified": "={{ new Date().toISOString() }}",
+            "occurrence_count": "={{ ($json.existing_count || 0) + 1 }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "node_name",
+              "displayName": "node_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_notified",
+              "displayName": "last_notified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "occurrence_count",
+              "displayName": "occurrence_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.1,
+      "onError": "continueRegularOutput",
+      "notes": "Upsert error record after successful notification. Matched on error_message."
+    },
+    {
+      "id": "err-suppress-001",
+      "name": "Suppressed",
+      "type": "n8n-nodes-base.noOp",
+      "position": [
+        1560,
+        400
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "Error notification suppressed (same error notified within 2-hour cooldown window)."
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Message": {
+      "main": [
+        [
+          {
+            "node": "Get Recent Errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recent Errors": {
+      "main": [
+        [
+          {
+            "node": "Should Notify?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Notify?": {
+      "main": [
+        [
+          {
+            "node": "Notify or Suppress",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify or Suppress": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Suppressed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram": {
+      "main": [
+        [
+          {
+            "node": "Record Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

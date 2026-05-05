@@ -1,0 +1,12 @@
+{
+  "n8n_api_url": "http://n8n:5678/api/v1",
+  "healer": {
+    "max_attempts_per_24h": 3,
+    "error_persistence_minutes": 60
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8000,
+    "script_timeout_seconds": 300
+  }
+}

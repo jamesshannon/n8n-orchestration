@@ -1,0 +1,199 @@
+{
+  "name": "test ai",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        -256
+      ],
+      "id": "1a89a276-2f80-48c9-8fd4-4710a12949f7",
+      "name": "When clicking \u2018Execute workflow\u2019"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Simulate airbnb_messages script output for a thread with new activity\nconst testThread = {\n  threadId: \"987654\",\n  guest: \"Maria\",\n  guestName: \"Maria\",\n  bookingStatus: \"Current\",\n  reservationDates: \"Mar 25 \u2013 Mar 28\",\n  location: \"San Diego\",\n  unread: true,\n  messages: [\n    {\n      sender: \"Maria\",\n      text: \"Hi! We just arrived but the lockbox code doesn't seem to be working. We've tried it multiple times. Can you help?\",\n      timestamp: \"Today, 3:15 PM\",\n      direction: \"received\"\n    },\n    {\n      sender: \"James\",\n      text: \"Welcome! The code is 4523. Make sure to press the bottom button first before entering the code.\",\n      timestamp: \"Today, 2:00 PM\",\n      direction: \"sent\"\n    },\n    {\n      sender: \"Maria\",\n      text: \"Thanks for the quick response! We're on our way now. Should arrive around 3pm.\",\n      timestamp: \"Today, 12:30 PM\",\n      direction: \"received\"\n    },\n    {\n      sender: \"James\",\n      text: \"Hi Maria! Looking forward to hosting you. Check-in is at 3 PM and the lockbox code is 4523.\",\n      timestamp: \"Yesterday, 5:00 PM\",\n      direction: \"sent\"\n    }\n  ]\n};\n\nconst prompt = `Evaluate the following Airbnb message thread and classify it.\\n\\nThread Data:\\n${JSON.stringify(testThread, null, 2)}`;\n\nreturn { chatInput: prompt };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -288,
+        -336
+      ],
+      "id": "8e772518-2c66-4eda-b8cf-03fc2fb5412f",
+      "name": "Generate Test Data"
+    },
+    {
+      "parameters": {
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are an Airbnb host assistant evaluating guest message threads. Analyze the conversation and return a structured evaluation.\n\n## Urgency Classification\n- \"urgent\": Complaints, disputes, refund/discount requests, money/damages/safety issues, policy questions, lockbox/access problems during check-in\n- \"normal\": Check-in/out questions, directions, confirmations, welcome messages, property/area questions\n- \"skip\": System-only threads (booking confirmations, cancellation notices), host's message is most recent with no new guest reply, review reminders\n\n## Category Options\ncheck_in_question, complaint, refund_request, general_question, booking_confirmation, review_reminder, access_issue, other\n\n## Rules\n- If the host (James) sent the most recent message and no new guest reply, set urgency to \"skip\" and needs_response to false\n- If messages are only system/booking notifications, set urgency to \"skip\"\n- Access issues during active check-in are always \"urgent\"\n- If needs_response is true, provide a suggested_reply\n- Tone for suggested replies: friendly, warm, concise. Match guest's energy. Use guest's first name."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        80,
+        -96
+      ],
+      "id": "40321ac0-10a6-42c4-8762-417a21469ab0",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-5-20250929",
+          "cachedResultName": "Claude Sonnet 4.5"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        -112,
+        208
+      ],
+      "id": "bb7bb9ec-3e28-4bbc-a477-909d6878204c",
+      "name": "Anthropic Chat Model2",
+      "credentials": {
+        "anthropicApi": {
+          "id": "KxtBM5xH1A3sOWqT",
+          "name": "Anthropic account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\"urgent\", \"normal\", \"skip\"],\n      \"description\": \"Urgency classification of the thread\"\n    },\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\"check_in_question\", \"complaint\", \"refund_request\", \"general_question\", \"booking_confirmation\", \"review_reminder\", \"access_issue\", \"other\"],\n      \"description\": \"Category of the conversation topic\"\n    },\n    \"needs_response\": {\n      \"type\": \"boolean\",\n      \"description\": \"Whether the host needs to reply to this thread\"\n    },\n    \"suggested_reply\": {\n      \"type\": [\"string\", \"null\"],\n      \"description\": \"Suggested reply text if needs_response is true, null otherwise\"\n    },\n    \"escalation_reason\": {\n      \"type\": [\"string\", \"null\"],\n      \"description\": \"Brief reason for escalation if urgency is urgent, null otherwise\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"One-sentence summary of the thread\"\n    }\n  },\n  \"required\": [\"urgency\", \"category\", \"needs_response\", \"suggested_reply\", \"escalation_reason\", \"summary\"]\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        144,
+        208
+      ],
+      "id": "091919ff-1132-47a8-8302-bc02ee00f20e",
+      "name": "Structured Output Parser1"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-haiku-4-5-20251001",
+          "cachedResultName": "Claude Haiku 4.5"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        80,
+        336
+      ],
+      "id": "cdda15cc-979e-4760-9216-7b1077206b66",
+      "name": "Anthropic Chat Model3",
+      "credentials": {
+        "anthropicApi": {
+          "id": "KxtBM5xH1A3sOWqT",
+          "name": "Anthropic account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Display the AI evaluation result\nconst evaluation = $json;\nconsole.log('AI Evaluation Result:', JSON.stringify(evaluation, null, 2));\nreturn [{ json: { evaluation_result: evaluation } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        -96
+      ],
+      "id": "d4e5f6a7-b8c9-0123-defa-456789012345",
+      "name": "Print Result"
+    }
+  ],
+  "connections": {
+    "When clicking \u2018Execute workflow\u2019": {
+      "main": [
+        [
+          {
+            "node": "Generate Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Test Data": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Print Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser1": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Structured Output Parser1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

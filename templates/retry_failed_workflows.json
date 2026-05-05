@@ -1,0 +1,216 @@
+{
+  "name": "Retry Failed Workflows",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "retry-schedule-001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [
+        208,
+        304
+      ],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {},
+      "id": "retry-manual-001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "position": [
+        208,
+        112
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "resource": "execution",
+        "returnAll": true,
+        "filters": {
+          "status": "error"
+        },
+        "options": {
+          "activeWorkflows": false
+        },
+        "requestOptions": {}
+      },
+      "id": "retry-get-failed-001",
+      "name": "Get Failed Executions",
+      "type": "n8n-nodes-base.n8n",
+      "position": [
+        448,
+        272
+      ],
+      "typeVersion": 1,
+      "credentials": {
+        "n8nApi": {
+          "name": "n8n account"
+        }
+      },
+      "notes": "Fetch all failed executions. The Filter & Analyze node handles time window and dedup."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter failed executions to find workflows that need retrying.\n// Rules:\n// - Only failures within last 6 hours\n// - Group by workflowId, keep most recent failure per workflow\n// - Exclude this retry workflow and the error handler\n// - Exclude subworkflows (first node is executeWorkflowTrigger)\n\nconst MAX_AGE_HOURS = 6;\nconst now = new Date();\nconst cutoff = new Date(now - MAX_AGE_HOURS * 60 * 60 * 1000);\n\n// Collect all failed executions within the time window\nconst items = $input.all();\nconst failures = [];\n\nfor (const item of items) {\n  const exec = item.json;\n  const startedAt = new Date(exec.startedAt);\n  if (startedAt < cutoff) continue;\n\n  // Get workflow info\n  const workflowId = exec.workflowId || (exec.workflowData || {}).id;\n  const workflowName = (exec.workflowData || {}).name || 'Unknown';\n  if (!workflowId) continue;\n\n  // Skip this retry workflow and the error handler\n  if (workflowName === 'Retry Failed Workflows') continue;\n  if (workflowName === 'Global Error Handler') continue;\n\n  // Skip subworkflows (first node is an executeWorkflowTrigger)\n  const nodes = (exec.workflowData || {}).nodes || [];\n  const hasSubworkflowTrigger = nodes.some(\n    n => n.type === 'n8n-nodes-base.executeWorkflowTrigger'\n  );\n  if (hasSubworkflowTrigger) continue;\n\n  failures.push({\n    executionId: exec.id,\n    workflowId,\n    workflowName,\n    startedAt: startedAt.toISOString(),\n    errorMessage: ((exec.data || {}).resultData || {}).error || exec.stoppedAt\n  });\n}\n\n// Group by workflowId, keep only the most recent failure per workflow\nconst byWorkflow = {};\nfor (const f of failures) {\n  if (!byWorkflow[f.workflowId] || f.startedAt > byWorkflow[f.workflowId].startedAt) {\n    byWorkflow[f.workflowId] = f;\n  }\n}\n\nconst results = Object.values(byWorkflow);\nif (results.length === 0) {\n  return [];  // No items = workflow stops here\n}\n\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "retry-filter-001",
+      "name": "Filter & Analyze",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        672,
+        272
+      ],
+      "typeVersion": 2,
+      "notes": "Filters to recent failures, deduplicates by workflow, excludes self/error handler/subworkflows."
+    },
+    {
+      "parameters": {
+        "resource": "execution",
+        "limit": 1,
+        "filters": {
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $json.workflowId }}"
+          },
+          "status": "success"
+        },
+        "options": {},
+        "requestOptions": {}
+      },
+      "id": "retry-get-success-001",
+      "name": "Get Recent Success",
+      "type": "n8n-nodes-base.n8n",
+      "position": [
+        880,
+        288
+      ],
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "credentials": {
+        "n8nApi": {
+          "name": "n8n account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Check if this workflow had a successful execution recently."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Check if the workflow has recovered (had a success after the failure).\n// If the most recent success is AFTER the most recent failure, skip retry.\n\nconst failure = $('Filter & Analyze').first().json;\nconst failureTime = new Date(failure.startedAt);\n\n// The success execution from Get Recent Success\nconst successExec = $json;\nconst successTime = successExec.startedAt ? new Date(successExec.startedAt) : null;\n\nif (successTime && successTime > failureTime) {\n  // Workflow recovered on its own \u2014 no retry needed\n  return [];\n}\n\n// Needs retry\nreturn [{ json: failure }];"
+      },
+      "id": "retry-check-recovery-001",
+      "name": "Needs Retry?",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1104,
+        272
+      ],
+      "typeVersion": 2,
+      "notes": "Skip if workflow had a successful run after the failure."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.workflowId }}"
+        },
+        "options": {}
+      },
+      "id": "retry-execute-001",
+      "name": "Re-execute Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        1328,
+        304
+      ],
+      "typeVersion": 1.2,
+      "onError": "continueErrorOutput",
+      "notes": "Re-execute the failed workflow. Uses continueErrorOutput so one failure doesn't block others."
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Failed Executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Failed Executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Failed Executions": {
+      "main": [
+        [
+          {
+            "node": "Filter & Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter & Analyze": {
+      "main": [
+        [
+          {
+            "node": "Get Recent Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recent Success": {
+      "main": [
+        [
+          {
+            "node": "Needs Retry?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Retry?": {
+      "main": [
+        [
+          {
+            "node": "Re-execute Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "%%ERROR_WORKFLOW%%"
+  },
+  "active": false
+}

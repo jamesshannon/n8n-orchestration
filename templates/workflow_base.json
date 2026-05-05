@@ -1,0 +1,201 @@
+{
+  "name": "{{PACKAGE_DISPLAY_NAME}}",
+  "nodes": [
+    {
+      "id": "trigger-001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "typeVersion": 1.2
+    },
+    {
+      "id": "execute-001",
+      "name": "Execute Script",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "%%SUBWORKFLOW:Execute Script%%"
+        },
+        "workflowInputs": {
+          "value": {
+            "package_name": "{{PACKAGE_NAME}}",
+            "action": "{{DEFAULT_ACTION}}",
+            "execution_id": "={{ $execution.id }}"
+          }
+        }
+      },
+      "typeVersion": 1.2,
+      "notes": "Calls shared Execute Script sub-workflow. Handles errors internally (healing, notifications). Only returns on success."
+    },
+    {
+      "id": "llm-001",
+      "name": "LLM Evaluate",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// PLACEHOLDER: Replace with AI Agent node or Code node\n// that evaluates the script output and determines:\n// - action_needed: boolean\n// - severity: 'info' | 'urgent'\n// - summary: string describing what happened\n//\n// Input: $json (script_response data)\n// Output: { action_needed, severity, summary }\n\nconst data = $json.data;\n\nreturn [{\n  json: {\n    action_needed: true,\n    severity: 'info',\n    summary: 'New data received \u2014 review LLM evaluation logic'\n  }\n}];"
+      },
+      "typeVersion": 2
+    },
+    {
+      "id": "action-switch-001",
+      "name": "Action Needed?",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action_needed }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    },
+                    "id": "83e8860a-611a-4e86-a00e-ababba70d4e5"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "yes"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "notify-001",
+      "name": "Send Notification",
+      "type": "n8n-nodes-base.noOp",
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "PLACEHOLDER: Replace with Telegram node or executeWorkflow to Notification Router. Notification destinations come from n8n env vars."
+    },
+    {
+      "id": "commit-state-001",
+      "name": "Commit State",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "url": "=http://n8n-scripts:8000/packages/{{PACKAGE_NAME}}/state/commit/{{ $execution.id }}",
+        "method": "POST"
+      },
+      "typeVersion": 4.2
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Execute Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Script": {
+      "main": [
+        [
+          {
+            "node": "LLM Evaluate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Evaluate": {
+      "main": [
+        [
+          {
+            "node": "Action Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action Needed?": {
+      "main": [
+        [
+          {
+            "node": "Send Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Commit State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Notification": {
+      "main": [
+        [
+          {
+            "node": "Commit State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "%%ERROR_WORKFLOW%%"
+  },
+  "active": false
+}

@@ -1,0 +1,213 @@
+{
+  "name": "Notification Router",
+  "nodes": [
+    {
+      "id": "notif-trigger-001",
+      "name": "Sub-workflow Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "Receives: package_name, severity ('info' | 'urgent' | 'healer_failed'), title, message"
+    },
+    {
+      "id": "notif-severity-switch-001",
+      "name": "Route by Severity",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.severity }}",
+                    "rightValue": "urgent",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "05835682-c7b0-459b-8e09-c9a2931adced"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "urgent"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.severity }}",
+                    "rightValue": "healer_failed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0d592a85-f519-45c1-8a6f-d6704ccbbfc4"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "healer_failed"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.severity }}",
+                    "rightValue": "info",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "e15ae18b-6ba5-486b-8023-39cad08d4e08"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "info"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "typeVersion": 3
+    },
+    {
+      "id": "notif-pushbullet-001",
+      "name": "Pushbullet (Urgent)",
+      "type": "n8n-nodes-base.noOp",
+      "position": [
+        440,
+        -200
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "PLACEHOLDER: Replace with Pushbullet HTTP Request node.\nPOST https://api.pushbullet.com/v2/pushes\nHeaders: Access-Token: {{PUSHBULLET_TOKEN}}\nBody: { type: 'note', title: $json.title, body: $json.message }"
+    },
+    {
+      "id": "notif-pushbullet-heal-001",
+      "name": "Pushbullet (Healer Failed)",
+      "type": "n8n-nodes-base.noOp",
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "PLACEHOLDER: Replace with Pushbullet HTTP Request node (same config as urgent)."
+    },
+    {
+      "id": "notif-telegram-001",
+      "name": "Telegram (Info)",
+      "type": "n8n-nodes-base.telegram",
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.title ? '**' + $json.title + '**\\n' + $json.message : $json.message }}",
+        "additionalFields": {}
+      },
+      "typeVersion": 1.2,
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "id": "notif-fallback-001",
+      "name": "Log Unknown Severity",
+      "type": "n8n-nodes-base.noOp",
+      "position": [
+        440,
+        400
+      ],
+      "parameters": {},
+      "typeVersion": 1,
+      "notes": "Unknown severity \u2014 logged but no notification sent."
+    }
+  ],
+  "connections": {
+    "Sub-workflow Input": {
+      "main": [
+        [
+          {
+            "node": "Route by Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Severity": {
+      "main": [
+        [
+          {
+            "node": "Pushbullet (Urgent)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pushbullet (Healer Failed)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram (Info)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Unknown Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

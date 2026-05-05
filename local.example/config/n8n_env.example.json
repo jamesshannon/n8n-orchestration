@@ -1,0 +1,15 @@
+{
+  "_comment": "n8n environment variables for workflow expressions. Accessed via {{ $env.VAR }} in workflow nodes. Add new variables here and run tooling/n8n_sync.py to validate.",
+  "variables": {
+    "TELEGRAM_CHAT_ID": {
+      "description": "Telegram chat ID for info-level notifications",
+      "default": "",
+      "required": true
+    },
+    "PUSHOVER_USER_KEY": {
+      "description": "Pushover user key for reminder notifications",
+      "default": "",
+      "required": false
+    }
+  }
+}
